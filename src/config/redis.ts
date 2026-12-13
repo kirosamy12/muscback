@@ -14,10 +14,10 @@ export const redis = createClient({
     },
     connectTimeout: 10000,
   },
-  lazyConnect: true,   // ← مش بيتوصل أوتوماتيك عند الـ import
+  // لا تتوصل أوتوماتيك — بنتحكم في الـ connection manually
 })
 
-redis.on('error',   (err) => { /* silent on serverless */ })
+redis.on('error',   (err) => console.error('Redis error:', err))
 redis.on('connect', ()    => {
   if (env.NODE_ENV !== 'test') console.log('✅ Redis connected')
 })
