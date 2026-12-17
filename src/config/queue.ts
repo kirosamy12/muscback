@@ -1,35 +1,67 @@
-import Bull from 'bull'
+/**
+ * Queue module — يشتغل بشكل مختلف على serverless vs traditional server
+ * على Vercel serverless: بيشتغل inline بدون Bull
+ * على server عادي: بيستخدم Bull + Redis
+ */
 import { env } from './env'
 
-// Parse Redis URL for Bull (which uses ioredis internally)
-function getBullRedisOpts() {
-  const url   = env.REDIS_URL
-  const isTLS = url.startsWith('rediss://')
+const IS_SERVERLESS = !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)
 
-  // Parse URL manually
-  const parsed = new URL(url)
+// ── Fake queue interface للـ serverless ───────────────────────────────────────
+class InlineQueue {
+  private name: string
+  private processor: ((job: any) => Promise<void>) | null = null
 
-  return {
-    host:     parsed.hostname,
-    port:     Number(parsed.port) || 6379,
-    password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
-    username: parsed.username && parsed.username !== 'default' ? parsed.username : undefined,
-    tls:      isTLS ? { rejectUnauthorized: false } : undefined,
-    maxRetriesPerRequest: null,
-    enableReadyCheck:     false,
+  constructor(name: string) {
+    this.name = name
   }
+
+  process(fn: (job: any) => Promise<void>) {
+    this.processor = fn
+  }
+
+  async add(data: any, _opts?: any) {
+    if (this.processor) {
+      // شغّل الـ job inline بدون queue
+      this.processor({ data, id: Date.now() }).catch(err =>
+        console.error(`[${this.name}] inline job failed:`, err.message)
+      )
+    }
+    return { id: Date.now() }
+  }
+
+  on(_event: string, _fn: any) {}
 }
 
-const redisOpts = getBullRedisOpts()
+// ── Bull queue للـ traditional server ────────────────────────────────────────
+function createBullQueue(name: string) {
+  const Bull = require('bull')
+  const url   = env.REDIS_URL
+  const isTLS = url.startsWith('rediss://')
+  const parsed = new URL(url)
 
-export const emailQueue  = new Bull('email',  { redis: redisOpts })
-export const smsQueue    = new Bull('sms',    { redis: redisOpts })
-export const exportQueue = new Bull('export', { redis: redisOpts })
+  return new Bull(name, {
+    redis: {
+      host:     parsed.hostname,
+      port:     Number(parsed.port) || 6379,
+      password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
+      tls:      isTLS ? { rejectUnauthorized: false } : undefined,
+      maxRetriesPerRequest: null,
+      enableReadyCheck:     false,
+    }
+  })
+}
 
-// Email processor
-emailQueue.process(async (job) => {
+// ── Export الـ queues حسب البيئة ──────────────────────────────────────────────
+export const emailQueue  = IS_SERVERLESS ? new InlineQueue('email')  : createBullQueue('email')
+export const smsQueue    = IS_SERVERLESS ? new InlineQueue('sms')    : createBullQueue('sms')
+export const exportQueue = IS_SERVERLESS ? new InlineQueue('export') : createBullQueue('export')
+
+// ── Processors ────────────────────────────────────────────────────────────────
+
+emailQueue.process(async (job: any) => {
   const { type } = job.data
-  if (env.NODE_ENV === 'development') {
+  if (env.NODE_ENV === 'development' && !IS_SERVERLESS) {
     console.log(`📧 [EMAIL QUEUE] type=${type}`)
     return
   }
@@ -37,14 +69,15 @@ emailQueue.process(async (job) => {
   await processEmail(job.data)
 })
 
-// SMS processor — بيبعت WhatsApp بـ Green API لو الـ credentials موجودة
-smsQueue.process(async (job) => {
+smsQueue.process(async (job: any) => {
   const { type, phone, otp } = job.data
   const { sendOTPSMS } = await import('../utils/sms')
-  if (type === 'otp') {
-    await sendOTPSMS(phone, otp)
-  }
+  if (type === 'otp') await sendOTPSMS(phone, otp)
 })
 
-emailQueue.on('failed', (job, err) => console.error(`Email job ${job.id} failed:`, err.message))
-smsQueue.on('failed',   (job, err) => console.error(`SMS job ${job.id} failed:`,   err.message))
+emailQueue.on('failed', (job: any, err: any) =>
+  console.error(`Email job ${job?.id} failed:`, err?.message)
+)
+smsQueue.on('failed', (job: any, err: any) =>
+  console.error(`SMS job ${job?.id} failed:`, err?.message)
+)
