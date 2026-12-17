@@ -16,6 +16,10 @@ export const maintenanceModeMiddleware = async (
   }
 
   try {
+    // لو Redis مش متوصل → ابدأ connection أول
+    const { connectRedis } = await import('../config/redis')
+    await connectRedis()
+
     const cached = await redis.get('settings:maintenance')
     if (!cached) return next()
 

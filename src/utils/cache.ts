@@ -1,4 +1,4 @@
-import { redis } from '../config/redis'
+import { redis, connectRedis } from '../config/redis'
 import crypto from 'crypto'
 
 export const CACHE_TTL = {
@@ -11,9 +11,15 @@ export const CACHE_TTL = {
   ADMIN_OVERVIEW:  2 * 60,
 }
 
+async function getRedis() {
+  await connectRedis()
+  return redis
+}
+
 export async function cacheGet<T>(key: string): Promise<T | null> {
   try {
-    const value = await redis.get(key)
+    const r = await getRedis()
+    const value = await r.get(key)
     return value ? JSON.parse(value) : null
   } catch {
     return null
@@ -22,7 +28,8 @@ export async function cacheGet<T>(key: string): Promise<T | null> {
 
 export async function cacheSet(key: string, value: any, ttl: number): Promise<void> {
   try {
-    await redis.setEx(key, ttl, JSON.stringify(value))
+    const r = await getRedis()
+    await r.setEx(key, ttl, JSON.stringify(value))
   } catch (err) {
     console.error('Cache set error:', err)
   }
@@ -30,12 +37,13 @@ export async function cacheSet(key: string, value: any, ttl: number): Promise<vo
 
 export async function cacheDel(pattern: string): Promise<void> {
   try {
+    const r = await getRedis()
     let cursor = 0
     do {
-      const result = await redis.scan(cursor, { MATCH: pattern, COUNT: 100 })
+      const result = await r.scan(cursor, { MATCH: pattern, COUNT: 100 })
       cursor = result.cursor
       if (result.keys.length > 0) {
-        await redis.del(result.keys)
+        await r.del(result.keys)
       }
     } while (cursor !== 0)
   } catch (err) {
