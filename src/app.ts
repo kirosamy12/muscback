@@ -44,10 +44,19 @@ export function createApp() {
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }))
 
   // CORS
-  const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map(o => o.trim())
+  const allowedOrigins = (env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean)
+
   app.use(cors({
     origin: (origin, cb) => {
-      if (!origin || allowedOrigins.includes(origin)) return cb(null, true)
+      // بدون origin = curl / server-to-server → مسموح
+      if (!origin) return cb(null, true)
+      // في الـ allowed list
+      if (allowedOrigins.includes(origin)) return cb(null, true)
+      // أي subdomain على vercel.app → مسموح (للـ preview deployments)
+      if (origin.endsWith('.vercel.app')) return cb(null, true)
       cb(new Error(`CORS: ${origin} not allowed`))
     },
     credentials:    true,
